@@ -1,6 +1,7 @@
 import path from 'path'
 import fs from 'fs'
-import { CaptureSourceType, VideoCodec } from '../../shared/types'
+import { CaptureSourceType, OutputFormat } from '../../shared/types'
+import { getContainerExtension } from '../encoding/presets'
 import { logger } from '../logger'
 
 export interface OutputPaths {
@@ -14,17 +15,19 @@ export interface OutputPaths {
  *
  * Naming convention: KijesticCam_<source-slug>_<timestamp>.<ext>
  * Example: KijesticCam_Screen1_2024-06-15_14-32-01.mp4
+ *
+ * The extension is now driven by the user's chosen output format.
  */
 export function buildOutputPaths(
   outputDir: string,
   sourceName: string,
   sourceType: CaptureSourceType,
-  codec: VideoCodec
+  outputFormat: OutputFormat
 ): OutputPaths {
   const slug = toSlug(sourceName)
   const timestamp = toTimestamp(new Date())
   const typePrefix = sourceType === 'screen' ? 'Screen' : 'Window'
-  const ext = codec === 'av1' ? 'mkv' : 'mp4'
+  const ext = getContainerExtension(outputFormat)
   const baseName = `KijesticCam_${typePrefix}-${slug}_${timestamp}`
 
   ensureDir(outputDir)

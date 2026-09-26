@@ -4,8 +4,10 @@ import { registerRecordingHandlers } from './recording'
 import { registerSourceHandlers } from './sources'
 import { registerSettingsHandlers } from './settings'
 import { registerFileHandlers } from './files'
+import { registerStreamingHandlers } from './streaming'
 
 export function registerAllIpcHandlers(win: BrowserWindow): void {
+  registerStreamingHandlers(win) // Must be before recording (recording depends on replay buffer)
   registerRecordingHandlers(win)
   registerSourceHandlers()
   registerSettingsHandlers()

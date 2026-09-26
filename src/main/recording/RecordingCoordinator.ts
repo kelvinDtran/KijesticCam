@@ -113,22 +113,23 @@ export class RecordingCoordinator {
     const session = this.sessions.get(payload.sessionId)
     if (!session || !this.win) return
 
-    await session.finalize(payload.durationMs, this.win)
+    try {
+      await session.finalize(payload.durationMs, this.win)
 
-    // Notify renderer this session is done
-    if (!this.win.isDestroyed()) {
-      this.win.webContents.send(IPC.RECORDING_COMPLETE, {
-        sessionId: session.id,
-        outputFilePath: session.getOutputFilePath(),
-      })
-    }
-
-    this.sessions.delete(payload.sessionId)
-
-    // All sessions done → reset to idle
-    if (this.sessions.size === 0) {
-      this._status = 'idle'
-      logger.info('All recording sessions complete')
+      // Notify renderer this session is done
+      if (!this.win.isDestroyed()) {
+        this.win.webContents.send(IPC.RECORDING_COMPLETE, {
+          sessionId: session.id,
+          outputFilePath: session.getOutputFilePath(),
+        })
+      }
+    } finally {
+      // Always clean up so a failed transcode doesn't leave the coordinator stuck
+      this.sessions.delete(payload.sessionId)
+      if (this.sessions.size === 0) {
+        this._status = 'idle'
+        logger.info('All recording sessions complete')
+      }
     }
   }
 

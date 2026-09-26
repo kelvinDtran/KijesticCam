@@ -1,7 +1,9 @@
-import React, { useCallback } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import { Monitor, AppWindow, RefreshCw } from 'lucide-react'
 import { CaptureSource } from '../../../../shared/types'
-import { useAppStore } from '../../store/appStore'
+
+/** Keep the refresh icon spinning at least this long so fast refreshes still register visually. */
+const MIN_SPIN_MS = 600
 
 interface SourcePickerProps {
   sources: CaptureSource[]
@@ -23,19 +25,37 @@ export function SourcePicker({
   const screens = sources.filter((s) => s.type === 'screen')
   const windows = sources.filter((s) => s.type === 'window')
 
+  const [minSpin, setMinSpin] = useState(false)
+  const spinTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const handleRefresh = useCallback(() => {
+    setMinSpin(true)
+    if (spinTimer.current) clearTimeout(spinTimer.current)
+    spinTimer.current = setTimeout(() => setMinSpin(false), MIN_SPIN_MS)
+    onRefresh()
+  }, [onRefresh])
+
+  const spinning = loading || minSpin
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
           Capture Sources
+          {!loading && sources.length > 0 && (
+            <span className="ml-1.5 font-normal normal-case tracking-normal text-[var(--color-text-muted)]/70">
+              ({sources.length})
+            </span>
+          )}
         </span>
         <button
-          onClick={onRefresh}
-          disabled={loading || disabled}
-          className="no-drag p-1.5 rounded-md hover:bg-[var(--color-bg-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] transition-colors disabled:opacity-40"
-          title="Refresh sources"
+          onClick={handleRefresh}
+          disabled={spinning || disabled}
+          aria-label="Refresh capture sources"
+          className="no-drag p-1.5 rounded-md hover:bg-[var(--color-bg-hover)] text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          title={disabled ? 'Stop recording to refresh sources' : 'Refresh sources'}
         >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+          <RefreshCw size={13} className={spinning ? 'animate-spin' : ''} />
         </button>
       </div>
 

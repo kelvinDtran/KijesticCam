@@ -1,19 +1,21 @@
-import { VideoCodec, QualityPreset, VideoSettings } from '../../shared/types'
+import {
+  VideoCodec,
+  QualityPreset,
+  VideoSettings,
+  AudioSettings,
+  OutputResolution,
+  RESOLUTION_MAP,
+} from '../../shared/types'
 
 /**
  * FFmpeg encoding preset parameters.
  *
- * Design philosophy:
- * - "efficiency": CRF 28-32 range → small files, imperceptible quality loss for typical screen content
- * - "balanced": CRF 23-26 → good quality/size tradeoff, recommended default
- * - "quality": CRF 16-18 → near-lossless, larger files
+ * The quality-based presets (CRF/CQ) are used when rateControl === 'quality'.
+ * For CBR/VBR modes, the user-specified bitrate overrides CRF/CQ values.
  *
- * Screen recordings differ from natural video: they contain sharp text, UI elements, and
- * static regions. H.264/H.265 with tune=screen (or zerolatency for screen) and high CRF
- * delivers surprisingly small files because the encoder can skip unchanged regions.
- *
- * Hardware encoders (NVENC/QSV/AMF) use CQ (constant quality) mode rather than CRF,
- * which is semantically equivalent but the scale may differ slightly.
+ * Screen recordings contain sharp text, UI elements, and static regions.
+ * H.264/H.265 with high CRF delivers small files because the encoder
+ * can skip unchanged regions efficiently.
  */
 export interface EncoderParams {
   videoCodec: string     // e.g. 'libx264', 'h264_nvenc'
@@ -46,7 +48,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       balanced: {
         videoCodec: 'libx264',
         crf: 23,
-        preset: 'fast',
+        preset: 'veryfast',
         tune: 'zerolatency',
         pixelFormat: 'yuv420p',
         audioCodec: 'aac',
@@ -56,7 +58,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       quality: {
         videoCodec: 'libx264',
         crf: 17,
-        preset: 'slow',
+        preset: 'medium',
         pixelFormat: 'yuv420p',
         audioCodec: 'aac',
         audioBitrate: '256k',
@@ -114,7 +116,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       quality: {
         videoCodec: 'h264_qsv',
         cq: 17,
-        preset: 'slow',
+        preset: 'medium',
         pixelFormat: 'nv12',
         audioCodec: 'aac',
         audioBitrate: '256k',
@@ -162,7 +164,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
         pixelFormat: 'yuv420p',
         audioCodec: 'aac',
         audioBitrate: '128k',
-        extraVideoArgs: ['-tag:v', 'hvc1'],  // Apple compatibility tag
+        extraVideoArgs: ['-tag:v', 'hvc1'],
       },
       balanced: {
         videoCodec: 'libx265',
@@ -176,7 +178,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       quality: {
         videoCodec: 'libx265',
         crf: 18,
-        preset: 'slow',
+        preset: 'medium',
         pixelFormat: 'yuv420p',
         audioCodec: 'aac',
         audioBitrate: '256k',
@@ -234,7 +236,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       quality: {
         videoCodec: 'hevc_qsv',
         cq: 18,
-        preset: 'slow',
+        preset: 'medium',
         pixelFormat: 'nv12',
         audioCodec: 'aac',
         audioBitrate: '256k',
@@ -277,7 +279,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       efficiency: {
         videoCodec: 'libsvtav1',
         crf: 35,
-        preset: '8',  // SVT-AV1 uses numeric presets (0=slowest, 12=fastest)
+        preset: '8',
         pixelFormat: 'yuv420p',
         audioCodec: 'libopus',
         audioBitrate: '128k',
@@ -302,7 +304,6 @@ export const ENCODER_MATRIX: EncoderMatrix = {
         extraVideoArgs: [],
       },
     },
-    // AV1 hardware encoders — require modern GPU
     nvenc: {
       efficiency: {
         videoCodec: 'av1_nvenc',
@@ -354,7 +355,7 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       quality: {
         videoCodec: 'av1_qsv',
         cq: 22,
-        preset: 'slow',
+        preset: 'medium',
         pixelFormat: 'nv12',
         audioCodec: 'libopus',
         audioBitrate: '256k',
@@ -362,7 +363,6 @@ export const ENCODER_MATRIX: EncoderMatrix = {
       },
     },
     amf: {
-      // AMD AV1 encoding (RX 7000 series+)
       efficiency: {
         videoCodec: 'av1_amf',
         cq: 35,
@@ -398,4 +398,127 @@ export function getEncoderParams(settings: VideoSettings, hwAccel: 'nvenc' | 'qs
   const codecMap = ENCODER_MATRIX[settings.codec]
   const tier = hwAccel === 'none' ? 'software' : hwAccel
   return codecMap[tier][settings.qualityPreset]
+}
+
+/**
+ * Build the full FFmpeg output options array from VideoSettings + AudioSettings.
+ * This handles rate control mode, bitrate, keyframe interval, B-frames,
+ * encoder profile, audio sample rate, channels, and resolution scaling.
+ */
+export function buildTranscodeArgs(
+  settings: VideoSettings,
+  audio: AudioSettings,
+  hwAccel: 'nvenc' | 'qsv' | 'amf' | 'none',
+  customFfmpegArgs?: string
+): string[] {
+  const params = getEncoderParams(settings, hwAccel)
+  const args: string[] = []
+
+  // Preset
+  args.push('-preset', params.preset)
+
+  // Pixel format
+  args.push('-pix_fmt', params.pixelFormat)
+
+  // Rate control
+  if (settings.rateControl === 'quality') {
+    // CRF/CQ (quality-based)
+    if (params.crf !== undefined) {
+      args.push('-crf', String(params.crf))
+    } else {
+      args.push('-cq', String(params.cq ?? 23))
+    }
+  } else if (settings.rateControl === 'cbr') {
+    args.push('-b:v', `${settings.videoBitrate}k`)
+    args.push('-maxrate', `${settings.videoBitrate}k`)
+    args.push('-bufsize', `${settings.videoBitrate * 2}k`)
+    args.push('-minrate', `${settings.videoBitrate}k`)
+  } else if (settings.rateControl === 'vbr') {
+    args.push('-b:v', `${settings.videoBitrate}k`)
+    args.push('-maxrate', `${settings.maxBitrate}k`)
+    args.push('-bufsize', `${settings.maxBitrate * 2}k`)
+  }
+
+  // Keyframe interval
+  if (settings.keyframeInterval > 0) {
+    const gopSize = settings.keyframeInterval * settings.frameRate
+    args.push('-g', String(gopSize))
+    args.push('-keyint_min', String(gopSize))
+  }
+
+  // B-frames (H.264/H.265 only)
+  if (settings.codec !== 'av1') {
+    args.push('-bf', String(settings.bFrames))
+  }
+
+  // Encoder profile (H.264 only for software; H.265 uses level)
+  if (settings.codec === 'h264' && hwAccel === 'none') {
+    args.push('-profile:v', settings.encoderProfile)
+  }
+
+  // Tune (from preset, if applicable)
+  if (params.tune) {
+    args.push('-tune', params.tune)
+  }
+
+  // Frame rate
+  args.push('-r', String(settings.frameRate))
+
+  // Audio settings
+  args.push('-c:a', params.audioCodec)
+  args.push('-b:a', `${audio.audioBitrate}k`)
+  args.push('-ar', String(audio.sampleRate))
+  args.push('-ac', audio.channels === 'mono' ? '1' : '2')
+
+  // Resolution scaling
+  const scaleFilter = buildScaleFilter(settings)
+  if (scaleFilter) {
+    args.push('-vf', scaleFilter)
+  }
+
+  // Extra args from preset
+  args.push(...params.extraVideoArgs)
+
+  // Custom user FFmpeg args
+  if (customFfmpegArgs) {
+    const custom = customFfmpegArgs.trim().split(/\s+/).filter(Boolean)
+    args.push(...custom)
+  }
+
+  return args
+}
+
+function buildScaleFilter(settings: VideoSettings): string | null {
+  if (settings.outputResolution === 'source') return null
+
+  let targetW: number
+  let targetH: number
+
+  if (settings.outputResolution === 'custom') {
+    targetW = settings.customWidth
+    targetH = settings.customHeight
+  } else {
+    const res = RESOLUTION_MAP[settings.outputResolution]
+    targetW = res.width
+    targetH = res.height
+  }
+
+  // Use -2 to ensure dimensions are divisible by 2
+  return `scale=${targetW}:-2:flags=lanczos`
+}
+
+/**
+ * Get the appropriate output container extension for a given output format.
+ */
+export function getContainerExtension(format: string): string {
+  const map: Record<string, string> = {
+    mp4: 'mp4',
+    mkv: 'mkv',
+    flv: 'flv',
+    mov: 'mov',
+    ts: 'ts',
+    avi: 'avi',
+    webm: 'webm',
+  }
+  return map[format] ?? 'mp4'
 }

@@ -15,7 +15,13 @@ export function useSources() {
   const refreshSources = useCallback(async () => {
     setLoadingSources(true)
     try {
-      const srcs = await window.electronAPI.getSources()
+      let srcs = await window.electronAPI.getSources()
+      // On Windows the first call can return empty if the GPU compositor hasn't
+      // finished initialising. Retry once after a short delay if that happens.
+      if (srcs.length === 0) {
+        await new Promise((r) => setTimeout(r, 500))
+        srcs = await window.electronAPI.getSources()
+      }
       setSources(srcs)
     } finally {
       setLoadingSources(false)

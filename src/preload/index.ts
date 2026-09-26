@@ -11,6 +11,8 @@ import {
   FinalizePayload,
   StartRecordingPayload,
   RecordingStatusEvent,
+  StreamSettings,
+  StreamStatusEvent,
 } from '../shared/types'
 
 /**
@@ -46,6 +48,35 @@ const api = {
   /** Signal that MediaRecorder has stopped and the temp file can be encoded */
   finalizeSession: (payload: FinalizePayload): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.RECORDING_FINALIZE, payload),
+
+  // ── Streaming ────────────────────────────────────────────────────────────
+  startStream: (settings?: StreamSettings): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IPC.STREAM_START, settings),
+
+  stopStream: (): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke(IPC.STREAM_STOP),
+
+  sendStreamChunk: (data: Uint8Array): void =>
+    ipcRenderer.send(IPC.STREAM_CHUNK, { data }),
+
+  onStreamStatus: (cb: (event: StreamStatusEvent) => void) => {
+    ipcRenderer.on(IPC.STREAM_STATUS, (_e, event) => cb(event))
+    return () => ipcRenderer.removeAllListeners(IPC.STREAM_STATUS)
+  },
+
+  onStreamError: (cb: (data: { error: string }) => void) => {
+    ipcRenderer.on(IPC.STREAM_ERROR, (_e, data) => cb(data))
+    return () => ipcRenderer.removeAllListeners(IPC.STREAM_ERROR)
+  },
+
+  // ── Replay Buffer ────────────────────────────────────────────────────────
+  saveReplay: (): Promise<{ ok: boolean; filePath?: string; error?: string }> =>
+    ipcRenderer.invoke(IPC.REPLAY_SAVE),
+
+  onReplayStatus: (cb: (data: { status: string }) => void) => {
+    ipcRenderer.on(IPC.REPLAY_STATUS, (_e, data) => cb(data))
+    return () => ipcRenderer.removeAllListeners(IPC.REPLAY_STATUS)
+  },
 
   // ── Settings ─────────────────────────────────────────────────────────────
   getSettings: (): Promise<AppSettings> =>

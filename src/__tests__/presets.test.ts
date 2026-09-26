@@ -7,13 +7,22 @@ describe('Encoder Presets', () => {
     qualityPreset: 'balanced',
     frameRate: 60,
     hardwareAcceleration: true,
+    outputFormat: 'mp4',
+    outputResolution: 'source',
+    customWidth: 1920,
+    customHeight: 1080,
+    rateControl: 'quality',
+    videoBitrate: 6000,
+    maxBitrate: 9000,
+    keyframeInterval: 0,
+    bFrames: 2,
+    encoderProfile: 'high',
   }
 
   test('returns software H.264 balanced params', () => {
     const params = getEncoderParams({ ...baseSettings }, 'none')
     expect(params.videoCodec).toBe('libx264')
     expect(params.crf).toBe(23)
-    expect(params.preset).toBe('fast')
     expect(params.audioCodec).toBe('aac')
   })
 

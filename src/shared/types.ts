@@ -23,7 +23,18 @@ export type RecordingStatus = 'idle' | 'countdown' | 'recording' | 'paused' | 's
 
 export type VideoCodec = 'h264' | 'h265' | 'av1'
 export type QualityPreset = 'efficiency' | 'balanced' | 'quality'
-export type FrameRate = 30 | 60
+export type FrameRate = 30 | 60 | 120 | 144
+
+export type OutputFormat = 'mp4' | 'mkv' | 'flv' | 'mov' | 'ts' | 'avi' | 'webm'
+export type OutputResolution = 'source' | '4k' | '1440p' | '1080p' | '720p' | '480p' | 'custom'
+export type RateControl = 'quality' | 'cbr' | 'vbr'
+export type AudioBitrate = '64' | '96' | '128' | '160' | '192' | '256' | '320'
+export type AudioSampleRate = 44100 | 48000
+export type AudioChannels = 'mono' | 'stereo'
+export type EncoderProfile = 'baseline' | 'main' | 'high'
+export type ColorSpace = 'bt601' | 'bt709'
+export type ColorRange = 'partial' | 'full'
+export type ProcessPriority = 'normal' | 'high' | 'realtime'
 
 export interface AudioSettings {
   systemAudioEnabled: boolean
@@ -31,6 +42,9 @@ export interface AudioSettings {
   systemAudioGain: number  // 0.0 – 2.0
   microphoneGain: number   // 0.0 – 2.0
   microphoneDeviceId: string | null
+  audioBitrate: AudioBitrate
+  sampleRate: AudioSampleRate
+  channels: AudioChannels
 }
 
 export interface VideoSettings {
@@ -38,6 +52,16 @@ export interface VideoSettings {
   qualityPreset: QualityPreset
   frameRate: FrameRate
   hardwareAcceleration: boolean
+  outputFormat: OutputFormat
+  outputResolution: OutputResolution
+  customWidth: number
+  customHeight: number
+  rateControl: RateControl
+  videoBitrate: number      // kbps, used for CBR/VBR
+  maxBitrate: number        // kbps, for VBR ceiling
+  keyframeInterval: number  // seconds, 0 = auto
+  bFrames: number           // 0–4
+  encoderProfile: EncoderProfile
 }
 
 export type CompositeLayout = 'side-by-side' | 'grid' | 'pip' | 'stacked'
@@ -74,6 +98,54 @@ export interface RecordingResult {
   frameRate: number
 }
 
+// ─── Streaming Types ─────────────────────────────────────────────────────────
+
+export type StreamPlatform = 'custom' | 'twitch' | 'youtube' | 'kick' | 'facebook'
+export type StreamStatus = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error'
+
+export interface StreamSettings {
+  platform: StreamPlatform
+  serverUrl: string
+  streamKey: string
+  codec: VideoCodec
+  videoBitrate: number        // kbps
+  audioBitrate: AudioBitrate
+  outputResolution: OutputResolution
+  customWidth: number
+  customHeight: number
+  frameRate: FrameRate
+  keyframeInterval: number    // seconds
+  encoderProfile: EncoderProfile
+  hardwareAcceleration: boolean
+  autoReconnect: boolean
+  reconnectDelaySeconds: number
+  maxReconnectAttempts: number
+  streamDelay: number         // seconds, buffer before sending
+}
+
+export const STREAM_PLATFORM_URLS: Record<StreamPlatform, string> = {
+  custom: '',
+  twitch: 'rtmp://live.twitch.tv/app',
+  youtube: 'rtmp://a.rtmp.youtube.com/live2',
+  kick: 'rtmp://fa723fc1b171.global-contribute.live-video.net/app',
+  facebook: 'rtmps://live-api-s.facebook.com:443/rtmp',
+}
+
+// ─── Advanced Settings ───────────────────────────────────────────────────────
+
+export interface AdvancedSettings {
+  colorSpace: ColorSpace
+  colorRange: ColorRange
+  processPriority: ProcessPriority
+  customFfmpegArgs: string
+  autoRemux: boolean
+  replayBufferEnabled: boolean
+  replayBufferDuration: number  // seconds
+  fileSplitting: boolean
+  fileSplitMode: 'time' | 'size'
+  fileSplitValue: number        // minutes or MB
+}
+
 // ─── History Types ────────────────────────────────────────────────────────────
 
 export interface HistoryEntry {
@@ -95,6 +167,8 @@ export interface AppSettings {
   outputDir: string
   video: VideoSettings
   audio: AudioSettings
+  stream: StreamSettings
+  advanced: AdvancedSettings
   countdownSeconds: number
   hotkeys: HotkeySettings
   multiSourceMode: 'separate' | 'composite'
@@ -106,6 +180,8 @@ export interface AppSettings {
 export interface HotkeySettings {
   startStop: string
   pauseResume: string
+  stream: string
+  replayBuffer: string
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -115,6 +191,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
     qualityPreset: 'balanced',
     frameRate: 60,
     hardwareAcceleration: true,
+    outputFormat: 'mp4',
+    outputResolution: 'source',
+    customWidth: 1920,
+    customHeight: 1080,
+    rateControl: 'quality',
+    videoBitrate: 6000,
+    maxBitrate: 9000,
+    keyframeInterval: 0,
+    bFrames: 2,
+    encoderProfile: 'high',
   },
   audio: {
     systemAudioEnabled: true,
@@ -122,11 +208,47 @@ export const DEFAULT_SETTINGS: AppSettings = {
     systemAudioGain: 1.0,
     microphoneGain: 1.0,
     microphoneDeviceId: null,
+    audioBitrate: '192',
+    sampleRate: 48000,
+    channels: 'stereo',
+  },
+  stream: {
+    platform: 'custom',
+    serverUrl: '',
+    streamKey: '',
+    codec: 'h264',
+    videoBitrate: 4500,
+    audioBitrate: '160',
+    outputResolution: '1080p',
+    customWidth: 1920,
+    customHeight: 1080,
+    frameRate: 30,
+    keyframeInterval: 2,
+    encoderProfile: 'main',
+    hardwareAcceleration: true,
+    autoReconnect: true,
+    reconnectDelaySeconds: 5,
+    maxReconnectAttempts: 10,
+    streamDelay: 0,
+  },
+  advanced: {
+    colorSpace: 'bt709',
+    colorRange: 'partial',
+    processPriority: 'normal',
+    customFfmpegArgs: '',
+    autoRemux: false,
+    replayBufferEnabled: false,
+    replayBufferDuration: 30,
+    fileSplitting: false,
+    fileSplitMode: 'time',
+    fileSplitValue: 30,
   },
   countdownSeconds: 3,
   hotkeys: {
     startStop: 'CommandOrControl+Shift+R',
     pauseResume: 'CommandOrControl+Shift+P',
+    stream: 'CommandOrControl+Shift+S',
+    replayBuffer: 'CommandOrControl+Shift+B',
   },
   multiSourceMode: 'separate',
   compositeLayout: 'side-by-side',
@@ -156,6 +278,17 @@ export const IPC = {
   RECORDING_STATUS: 'recording:status',
   RECORDING_COMPLETE: 'recording:complete',
   RECORDING_ERROR: 'recording:error',
+
+  // Streaming
+  STREAM_START: 'stream:start',
+  STREAM_STOP: 'stream:stop',
+  STREAM_STATUS: 'stream:status',
+  STREAM_ERROR: 'stream:error',
+  STREAM_CHUNK: 'stream:chunk',
+
+  // Replay buffer
+  REPLAY_SAVE: 'replay:save',
+  REPLAY_STATUS: 'replay:status',
 
   // Settings
   SETTINGS_GET: 'settings:get',
@@ -215,4 +348,20 @@ export interface RecordingStatusEvent {
   sessionId: string
   status: RecordingStatus
   progress?: number
+}
+
+export interface StreamStatusEvent {
+  status: StreamStatus
+  message?: string
+  durationSec?: number
+}
+
+// ─── Resolution Helper ───────────────────────────────────────────────────────
+
+export const RESOLUTION_MAP: Record<Exclude<OutputResolution, 'source' | 'custom'>, { width: number; height: number }> = {
+  '4k': { width: 3840, height: 2160 },
+  '1440p': { width: 2560, height: 1440 },
+  '1080p': { width: 1920, height: 1080 },
+  '720p': { width: 1280, height: 720 },
+  '480p': { width: 854, height: 480 },
 }

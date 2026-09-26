@@ -48,6 +48,9 @@ export function useRecording() {
   const [previewStreams, setPreviewStreams] = useState<PreviewStream[]>([])
   // Serializes getDisplayMedia() calls — only one capture request active at a time
   const captureChainRef = useRef<Promise<void>>(Promise.resolve())
+  // Holds a one-shot handler for composite mode's RECORDING_SESSION_READY so the
+  // permanent listener can skip it rather than both firing for the same event.
+  const pendingCompositeHandlerRef = useRef<((payload: StartRecordingPayload) => Promise<void>) | null>(null)
 
   // Clear preview when recording finishes
   useEffect(() => {
@@ -67,6 +70,13 @@ export function useRecording() {
   // Subscribe to main-process events
   useEffect(() => {
     const offReady = window.electronAPI.onRecordingSessionReady((payload) => {
+      // Composite mode pre-registers a one-shot handler; consume it and skip separate-mode capture.
+      const compositeHandler = pendingCompositeHandlerRef.current
+      if (compositeHandler) {
+        pendingCompositeHandlerRef.current = null
+        compositeHandler(payload)
+        return
+      }
       startCaptureForSession(payload)
     })
 
@@ -86,11 +96,16 @@ export function useRecording() {
       if (useAppStore.getState().sessions.size === 0) setGlobalStatus('idle')
     })
 
+    const offError = window.electronAPI.onRecordingError(({ sessionId }) => {
+      removeSession(sessionId)
+      if (useAppStore.getState().sessions.size === 0) setGlobalStatus('idle')
+    })
+
     const offStop    = window.electronAPI.onHotkeyStop(() => stopAll())
     const offPause   = window.electronAPI.onHotkeyPause(() => pauseAll())
     const offResume  = window.electronAPI.onHotkeyResume(() => resumeAll())
 
-    return () => { offReady(); offStatus(); offComplete(); offStop(); offPause(); offResume() }
+    return () => { offReady(); offStatus(); offComplete(); offError(); offStop(); offPause(); offResume() }
   }, [])
 
   // ── SEPARATE MODE: one MediaRecorder per RECORDING_SESSION_READY event ─────
@@ -200,7 +215,7 @@ export function useRecording() {
     const previewStream = compositor.getPreviewStream()
     if (previewStream) {
       const compositeName = config.sources.map((s) => s.name).join(' + ')
-      setPreviewStreams([{ stream: previewStream, sourceName: compositeName }])
+      setPreviewStreams([{ sessionId, stream: previewStream, sourceName: compositeName }])
     }
 
     setGlobalStatus('recording')
@@ -229,11 +244,10 @@ export function useRecording() {
         return
       }
       // The RECORDING_SESSION_READY event from main gives us the sessionId.
-      // We intercept it via a one-shot listener here instead of startCaptureForSession.
-      const removeListener = window.electronAPI.onRecordingSessionReady(async (payload) => {
-        removeListener()
+      // Register via ref so the permanent listener handles it without a second ipcRenderer.on call.
+      pendingCompositeHandlerRef.current = async (payload) => {
         await startCompositeCapture(config, payload.sessionId)
-      })
+      }
     } else {
       // Separate mode (default): main creates one session per source
       const result = await window.electronAPI.startRecording(config)

@@ -57,13 +57,35 @@ app.whenReady().then(async () => {
   // Grant display media access without the OS picker.
   // Returns the source the renderer pre-registered via 'capture:set-source'.
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
-    const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] })
-    let videoSource = sources[0] ?? null  // fallback: first available source
-    if (pendingCaptureSourceId) {
-      const found = sources.find((s) => s.id === pendingCaptureSourceId)
-      if (found) videoSource = found
-      pendingCaptureSourceId = null
+    const requestedId = pendingCaptureSourceId
+    pendingCaptureSourceId = null
+
+    const sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 0, height: 0 },
+      fetchWindowIcons: false,
+    })
+
+    if (sources.length === 0) {
+      logger.error('setDisplayMediaRequestHandler: desktopCapturer returned 0 sources')
+      callback({})
+      return
     }
+
+    let videoSource = requestedId ? sources.find((s) => s.id === requestedId) : undefined
+    if (!videoSource && requestedId) {
+      // Source IDs can drift across calls on some platforms — fall back to matching
+      // a screen source by display_id when the requested id is screen-shaped.
+      const screenIdMatch = requestedId.match(/^screen:(\d+):/)
+      if (screenIdMatch) {
+        videoSource = sources.find((s) => s.display_id === screenIdMatch[1] && s.id.startsWith('screen:'))
+      }
+      if (!videoSource) {
+        logger.warn(`setDisplayMediaRequestHandler: requested source "${requestedId}" not found — falling back to first source`)
+      }
+    }
+    if (!videoSource) videoSource = sources[0]
+
     callback({ video: videoSource, audio: 'loopback' })
   }, { useSystemPicker: false })
 
@@ -73,6 +95,17 @@ app.whenReady().then(async () => {
 
   mainWindow = createWindow()
   registerAllIpcHandlers(mainWindow)
+
+  // Warm up desktopCapturer so the first getSources() IPC call succeeds on Windows.
+  // On Windows 11, the first call can return empty if the GPU compositor isn't ready yet.
+  mainWindow.webContents.once('did-finish-load', async () => {
+    try {
+      await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+      logger.debug('desktopCapturer warm-up complete')
+    } catch (err) {
+      logger.warn(`desktopCapturer warm-up failed: ${err}`)
+    }
+  })
 
   mainWindow.webContents.on('render-process-gone', async (_event, details) => {
     logger.error(`Renderer crashed (reason: ${details.reason}) — reloading`)

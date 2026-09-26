@@ -7,10 +7,9 @@ import {
   RecordingStatus,
   VideoSettings,
   AudioSettings,
+  AdvancedSettings,
   IPC,
   StartRecordingPayload,
-  ChunkPayload,
-  FinalizePayload,
 } from '../../shared/types'
 import { buildOutputPaths, getFileSizeBytes } from '../storage/FileManager'
 import { EncoderService } from '../encoding/EncoderService'
@@ -21,6 +20,7 @@ export interface SessionConfig {
   source: CaptureSource
   video: VideoSettings
   audio: AudioSettings
+  advanced?: AdvancedSettings
   outputDir: string
 }
 
@@ -30,7 +30,7 @@ export interface SessionConfig {
  * Data flow:
  *   Renderer captures via MediaRecorder → sends binary chunks over IPC
  *   → written to a temp .webm file on disk
- *   → on finalize: FFmpeg transcodes .webm → .mp4/.mkv
+ *   → on finalize: FFmpeg transcodes .webm → final file
  *
  * Each session has its own temp file and output file. Multiple sessions
  * run in parallel for multi-source recording.
@@ -46,6 +46,7 @@ export class RecordingSession {
   private outputFileName: string = ''
   private readonly video: VideoSettings
   private readonly audio: AudioSettings
+  private readonly advanced?: AdvancedSettings
   private readonly outputDir: string
 
   constructor(config: SessionConfig) {
@@ -53,6 +54,7 @@ export class RecordingSession {
     this.source = config.source
     this.video = config.video
     this.audio = config.audio
+    this.advanced = config.advanced
     this.outputDir = config.outputDir
   }
 
@@ -62,7 +64,7 @@ export class RecordingSession {
       this.outputDir,
       this.source.name,
       this.source.type,
-      this.video.codec
+      this.video.outputFormat
     )
     this.tempFilePath = paths.tempFilePath
     this.outputFilePath = paths.outputFilePath
@@ -138,15 +140,22 @@ export class RecordingSession {
         inputPath: this.tempFilePath,
         outputPath: this.outputFilePath,
         videoSettings: this.video,
+        audioSettings: this.audio,
         hwAccel,
+        durationMs,
+        customFfmpegArgs: this.advanced?.customFfmpegArgs,
         onProgress: (pct) => this.emitProgress(win, pct),
       })
     } catch (transcodeErr) {
       logger.error(`Transcode failed for session ${this.id}, falling back to copy: ${transcodeErr}`)
-      // Fallback: copy to MKV without re-encoding
-      const fallbackPath = this.outputFilePath.replace(/\.(mp4|mkv)$/, '_copy.mkv')
-      await EncoderService.pipeline.copyToMkv(this.tempFilePath, fallbackPath)
-      this.outputFilePath = fallbackPath
+      const fallbackPath = this.outputFilePath.replace(/\.\w+$/, '_copy.mkv')
+      try {
+        await EncoderService.pipeline.copyToMkv(this.tempFilePath, fallbackPath)
+        this.outputFilePath = fallbackPath
+      } catch (copyErr) {
+        logger.error(`Fallback copy also failed for session ${this.id}: ${copyErr}`)
+        throw new Error(`Encoding failed: ${transcodeErr}. Fallback also failed: ${copyErr}`)
+      }
     }
 
     // Get final file info for history

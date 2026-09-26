@@ -16,13 +16,31 @@ const store = new Store<StoreSchema>({
   },
 })
 
+function mergeWithDefaults(persisted: Partial<AppSettings> | undefined): AppSettings {
+  // Settings persisted by older app versions may be missing whole sections
+  // (e.g. `advanced`, `stream`). Deep-merge with current defaults so callers
+  // never see undefined fields and old installs auto-upgrade silently.
+  const fallbackOutputDir = path.join(app.getPath('videos'), 'KijesticCam')
+  const p = persisted ?? {}
+  return {
+    ...DEFAULT_SETTINGS,
+    ...p,
+    outputDir: p.outputDir || fallbackOutputDir,
+    video: { ...DEFAULT_SETTINGS.video, ...(p.video ?? {}) },
+    audio: { ...DEFAULT_SETTINGS.audio, ...(p.audio ?? {}) },
+    stream: { ...DEFAULT_SETTINGS.stream, ...(p.stream ?? {}) },
+    advanced: { ...DEFAULT_SETTINGS.advanced, ...(p.advanced ?? {}) },
+    hotkeys: { ...DEFAULT_SETTINGS.hotkeys, ...(p.hotkeys ?? {}) },
+  }
+}
+
 export const SettingsService = {
   get(): AppSettings {
-    return store.get('settings')
+    return mergeWithDefaults(store.get('settings'))
   },
 
   set(settings: Partial<AppSettings>): AppSettings {
-    const current = store.get('settings')
+    const current = mergeWithDefaults(store.get('settings'))
     const updated = { ...current, ...settings }
     store.set('settings', updated)
     logger.debug('Settings updated')
@@ -30,7 +48,7 @@ export const SettingsService = {
   },
 
   getOutputDir(): string {
-    return store.get('settings').outputDir
+    return mergeWithDefaults(store.get('settings')).outputDir
   },
 
   reset(): AppSettings {

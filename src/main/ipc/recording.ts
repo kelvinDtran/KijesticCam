@@ -2,6 +2,7 @@ import { ipcMain, BrowserWindow } from 'electron'
 import { IPC, RecordingConfig, ChunkPayload, FinalizePayload } from '../../shared/types'
 import { RecordingCoordinator } from '../recording/RecordingCoordinator'
 import { SettingsService } from '../settings/SettingsService'
+import { getReplayBuffer } from './streaming'
 import { logger } from '../logger'
 
 const coordinator = new RecordingCoordinator()
@@ -52,6 +53,12 @@ export function registerRecordingHandlers(win: BrowserWindow): void {
   // Renderer sends video chunks as they arrive from MediaRecorder.ondataavailable
   ipcMain.on(IPC.RECORDING_CHUNK, (_event, payload: ChunkPayload) => {
     coordinator.writeChunk(payload)
+
+    // Also feed to replay buffer if enabled
+    const replayBuffer = getReplayBuffer()
+    if (replayBuffer.isEnabled()) {
+      replayBuffer.addChunk(Buffer.from(payload.data))
+    }
   })
 
   // Renderer signals that MediaRecorder has fully stopped for a session

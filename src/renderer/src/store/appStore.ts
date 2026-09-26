@@ -5,6 +5,7 @@ import {
   HistoryEntry,
   HardwareInfo,
   RecordingStatus,
+  StreamStatus,
   DEFAULT_SETTINGS,
 } from '../../../shared/types'
 
@@ -30,6 +31,11 @@ interface AppState {
   sessions: Map<string, ActiveSession>
   globalStatus: RecordingStatus
 
+  // Streaming state
+  streamStatus: StreamStatus
+  streamDurationSec: number
+  streamError: string | null
+
   // Settings
   settings: AppSettings
   loadingSettings: boolean
@@ -42,7 +48,7 @@ interface AppState {
   loadingHistory: boolean
 
   // UI
-  activePage: 'record' | 'history' | 'settings'
+  activePage: 'record' | 'history' | 'settings' | 'stream'
 
   // Actions
   setSources: (sources: CaptureSource[]) => void
@@ -58,6 +64,10 @@ interface AppState {
   setGlobalStatus: (status: RecordingStatus) => void
   updateSessionDuration: () => void
 
+  setStreamStatus: (status: StreamStatus) => void
+  setStreamDuration: (sec: number) => void
+  setStreamError: (error: string | null) => void
+
   setSettings: (s: Partial<AppSettings>) => void
   setLoadingSettings: (v: boolean) => void
 
@@ -71,7 +81,7 @@ interface AppState {
   setActivePage: (page: AppState['activePage']) => void
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
+export const useAppStore = create<AppState>((set) => ({
   sources: [],
   selectedSourceIds: new Set(),
   loadingSources: false,
@@ -80,6 +90,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   sessions: new Map(),
   globalStatus: 'idle',
+
+  streamStatus: 'idle',
+  streamDurationSec: 0,
+  streamError: null,
 
   settings: DEFAULT_SETTINGS,
   loadingSettings: true,
@@ -133,6 +147,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { sessions: next }
     })
   },
+
+  setStreamStatus: (status) => set({ streamStatus: status }),
+  setStreamDuration: (sec) => set({ streamDurationSec: sec }),
+  setStreamError: (error) => set({ streamError: error }),
 
   setSettings: (s) =>
     set((state) => ({ settings: { ...state.settings, ...s } })),

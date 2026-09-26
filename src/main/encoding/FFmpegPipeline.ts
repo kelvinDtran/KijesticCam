@@ -1,76 +1,111 @@
 import ffmpeg from 'fluent-ffmpeg'
+import ffprobeInstaller from '@ffprobe-installer/ffprobe'
 import path from 'path'
 import fs from 'fs'
-import { VideoSettings } from '../../shared/types'
-import { getEncoderParams } from './presets'
+import { VideoSettings, AudioSettings } from '../../shared/types'
+import { buildTranscodeArgs, getEncoderParams } from './presets'
 import { logger } from '../logger'
 
 export interface TranscodeOptions {
   inputPath: string
   outputPath: string
   videoSettings: VideoSettings
+  audioSettings?: AudioSettings
   hwAccel: 'nvenc' | 'qsv' | 'amf' | 'none'
+  durationMs?: number
+  customFfmpegArgs?: string
   onProgress?: (percent: number) => void
 }
 
 /**
  * Re-encode a captured WebM file into the target format using FFmpeg.
  *
- * The MediaRecorder in the renderer produces a WebM container (VP8/VP9 + Opus).
- * This pipeline converts it to MP4 or MKV with H.264/H.265/AV1 depending on settings.
- *
- * Output container is chosen based on codec:
- * - H.264/H.265 → MP4 (broad compatibility, -movflags +faststart for streaming)
- * - AV1 → MKV (better container support for AV1)
+ * Now supports:
+ * - Rate control modes: CRF (quality), CBR, VBR
+ * - Custom bitrate targets and ceilings
+ * - Keyframe interval, B-frames, encoder profiles
+ * - Output resolution downscaling
+ * - Audio sample rate and channel configuration
+ * - All output formats: MP4, MKV, FLV, MOV, TS, AVI, WebM
+ * - Custom FFmpeg arguments
  */
 export class FFmpegPipeline {
   constructor(private ffmpegBinaryPath: string) {
     ffmpeg.setFfmpegPath(ffmpegBinaryPath)
+    ffmpeg.setFfprobePath(ffprobeInstaller.path)
+    logger.info(`FFprobe path: ${ffprobeInstaller.path}`)
   }
 
   transcode(options: TranscodeOptions): Promise<void> {
     return new Promise((resolve, reject) => {
-      const { inputPath, outputPath, videoSettings, hwAccel, onProgress } = options
+      const {
+        inputPath,
+        outputPath,
+        videoSettings,
+        audioSettings,
+        hwAccel,
+        durationMs,
+        customFfmpegArgs,
+        onProgress,
+      } = options
       const params = getEncoderParams(videoSettings, hwAccel)
+      const totalSecs = durationMs ? durationMs / 1000 : 0
+
+      // Build audio settings with fallback defaults
+      const audio = audioSettings ?? {
+        audioBitrate: '192' as const,
+        sampleRate: 48000 as const,
+        channels: 'stereo' as const,
+        systemAudioEnabled: true,
+        microphoneEnabled: false,
+        systemAudioGain: 1.0,
+        microphoneGain: 1.0,
+        microphoneDeviceId: null,
+      }
+
+      const transcodeArgs = buildTranscodeArgs(videoSettings, audio, hwAccel, customFfmpegArgs)
 
       logger.info(`Transcoding: ${path.basename(inputPath)} → ${path.basename(outputPath)}`)
-      logger.debug(`Encoder: ${params.videoCodec} preset=${params.preset} ` +
-        (params.crf !== undefined ? `crf=${params.crf}` : `cq=${params.cq}`))
+      logger.debug(`Encoder: ${params.videoCodec} rateControl=${videoSettings.rateControl} ` +
+        `bitrate=${videoSettings.videoBitrate}k preset=${params.preset}`)
 
+      let timeoutHandle: ReturnType<typeof setTimeout> | null = null
       const cmd = ffmpeg(inputPath)
+        .inputOptions(['-fflags', '+genpts+discardcorrupt'])
         .videoCodec(params.videoCodec)
-        .audioCodec(params.audioCodec)
-        .outputOptions([
-          '-preset', params.preset,
-          '-pix_fmt', params.pixelFormat,
-          '-b:a', params.audioBitrate,
-          ...params.extraVideoArgs,
-        ])
-        .outputOptions(
-          params.crf !== undefined
-            ? ['-crf', String(params.crf)]
-            : ['-cq', String(params.cq ?? 23)]
-        )
-        .outputOptions(['-r', String(videoSettings.frameRate)])
+        .outputOptions(transcodeArgs)
         .output(outputPath)
-        .on('start', (cmd) => logger.debug(`FFmpeg cmd: ${cmd}`))
+        .on('start', (cmdLine) => {
+          logger.debug(`FFmpeg cmd: ${cmdLine}`)
+          const timeoutMs = Math.max(5 * 60_000, (totalSecs / 30) * 10 * 60_000)
+          timeoutHandle = setTimeout(() => {
+            logger.error(`FFmpeg timed out after ${Math.round(timeoutMs / 1000)}s`)
+            cmd.kill('SIGKILL')
+            reject(new Error('FFmpeg encoding timed out'))
+          }, timeoutMs)
+        })
         .on('progress', (progress) => {
-          if (onProgress && progress.percent) {
-            onProgress(Math.min(progress.percent, 100))
+          if (!onProgress) return
+          let pct = progress.percent
+          if ((!pct || isNaN(pct)) && totalSecs > 0 && progress.timemark) {
+            const parts = progress.timemark.split(':')
+            const secs = +parts[0] * 3600 + +parts[1] * 60 + parseFloat(parts[2] ?? '0')
+            pct = Math.min((secs / totalSecs) * 100, 99)
+          }
+          if (pct && !isNaN(pct)) {
+            onProgress(Math.min(pct, 100))
           }
         })
         .on('end', () => {
+          if (timeoutHandle) clearTimeout(timeoutHandle)
           logger.info(`Transcode complete: ${path.basename(outputPath)}`)
           resolve()
         })
         .on('error', (err) => {
+          if (timeoutHandle) clearTimeout(timeoutHandle)
           logger.error(`FFmpeg error: ${err.message}`)
           reject(err)
         })
-
-      if (params.tune) {
-        cmd.outputOptions(['-tune', params.tune])
-      }
 
       cmd.run()
     })
@@ -115,9 +150,6 @@ export class FFmpegPipeline {
     }
   }
 
-  /**
-   * Delete a file safely (used to clean up temp files after transcoding).
-   */
   async cleanupTemp(filePath: string): Promise<void> {
     try {
       await fs.promises.unlink(filePath)
