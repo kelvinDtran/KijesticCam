@@ -46,6 +46,8 @@ const api = {
     ipcRenderer.send(IPC.RECORDING_CHUNK, payload),
 
   /** Signal that MediaRecorder has stopped and the temp file can be encoded */
+  abortSession: (payload: { sessionId: string; reason?: string }): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IPC.RECORDING_ABORT_SESSION, payload),
   finalizeSession: (payload: FinalizePayload): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.RECORDING_FINALIZE, payload),
 

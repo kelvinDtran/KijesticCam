@@ -165,6 +165,10 @@ export function useRecording() {
       setGlobalStatus('recording')
     } catch (err) {
       console.error('startCaptureForSession error:', err)
+      // Tell main so it drops the 0-byte session instead of waiting to finalize it forever
+      window.electronAPI.abortSession({ sessionId: payload.sessionId, reason: String(err) }).catch(() => {})
+      removeSession(payload.sessionId)
+      if (useAppStore.getState().sessions.size === 0) setGlobalStatus('idle')
     }
   }, [])
 

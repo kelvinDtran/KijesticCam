@@ -272,6 +272,7 @@ export const IPC = {
   // Recording data (renderer → main streaming)
   RECORDING_CHUNK: 'recording:chunk',
   RECORDING_FINALIZE: 'recording:finalize',
+  RECORDING_ABORT_SESSION: 'recording:abort-session',
   RECORDING_SESSION_READY: 'recording:session-ready',
 
   // Status events (main → renderer)

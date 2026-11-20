@@ -141,6 +141,16 @@ export class RecordingCoordinator {
     logger.info('RecordingCoordinator stop requested')
   }
 
+  /** Abort one session (capture never started); idle the coordinator when none remain. */
+  async abortSession(sessionId: string, reason?: string): Promise<void> {
+    const session = this.sessions.get(sessionId)
+    if (!session) return
+    logger.warn(`Session ${sessionId} aborted by renderer: ${reason ?? 'capture failed to start'}`)
+    await session.abort()
+    this.sessions.delete(sessionId)
+    if (this.sessions.size === 0) this._status = 'idle'
+  }
+
   /** Emergency abort — abandon all sessions without encoding. */
   async abortAll(): Promise<void> {
     for (const session of this.sessions.values()) {

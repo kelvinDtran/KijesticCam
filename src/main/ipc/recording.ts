@@ -61,6 +61,24 @@ export function registerRecordingHandlers(win: BrowserWindow): void {
     }
   })
 
+  // Renderer could not start capture for a session (e.g. window source not capturable):
+  // drop the session so the app never sits in 'finalizing' on a 0-byte capture.
+  ipcMain.handle(IPC.RECORDING_ABORT_SESSION, async (_event, payload: { sessionId: string; reason?: string }) => {
+    try {
+      await coordinator.abortSession(payload.sessionId, payload.reason)
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC.RECORDING_ERROR, {
+          sessionId: payload.sessionId,
+          error: payload.reason ?? 'capture failed to start',
+        })
+      }
+      return { ok: true }
+    } catch (err) {
+      logger.error(`RECORDING_ABORT_SESSION error for session ${payload.sessionId}: ${err}`)
+      return { ok: false, error: String(err) }
+    }
+  })
+
   // Renderer signals that MediaRecorder has fully stopped for a session
   ipcMain.handle(IPC.RECORDING_FINALIZE, async (_event, payload: FinalizePayload) => {
     try {

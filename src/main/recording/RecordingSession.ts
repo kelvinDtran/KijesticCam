@@ -130,6 +130,15 @@ export class RecordingSession {
       })
     })
 
+    // Fail fast on an empty capture: nothing to encode, so never run ffmpeg on it
+    let tempSize = 0
+    try { tempSize = (await fs.promises.stat(this.tempFilePath)).size } catch { /* missing = empty */ }
+    if (tempSize === 0) {
+      try { await fs.promises.unlink(this.tempFilePath) } catch { /* ignore */ }
+      this.status = 'idle'
+      throw new Error('Capture produced no data (0-byte temp file); nothing to encode')
+    }
+
     const hwAccel = EncoderService.selectHwAccel(this.video)
 
     // Notify renderer that encoding started
