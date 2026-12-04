@@ -1,7 +1,8 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import { IPC, RecordingConfig, ChunkPayload, FinalizePayload } from '../../shared/types'
 import { RecordingCoordinator } from '../recording/RecordingCoordinator'
-import { SettingsService } from '../settings/SettingsService'
+import { SettingsService, legacyDefaultOutputDir } from '../settings/SettingsService'
+import { resolveOutputDir } from '../storage/DriveSelector'
 import { getReplayBuffer } from './streaming'
 import { logger } from '../logger'
 
@@ -18,12 +19,15 @@ export function registerRecordingHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.RECORDING_START, async (_event, config: RecordingConfig) => {
     try {
       const settings = SettingsService.get()
+      // Checked at every start: best free drive in auto mode, switch under 20 GB free.
+      const resolved = resolveOutputDir(config.outputDir || settings.outputDir, legacyDefaultOutputDir())
       const fullConfig: RecordingConfig = {
         ...config,
-        outputDir: config.outputDir || settings.outputDir,
+        outputDir: resolved.outputDir,
       }
+      logger.info(`Recording output dir: ${resolved.outputDir}`)
       await coordinator.start(fullConfig)
-      return { ok: true }
+      return { ok: true, outputDir: resolved.outputDir, warning: resolved.warning }
     } catch (err) {
       logger.error(`RECORDING_START error: ${err}`)
       return { ok: false, error: String(err) }

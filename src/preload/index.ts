@@ -29,7 +29,7 @@ const api = {
     ipcRenderer.invoke('capture:set-source', sourceId),
 
   // ── Recording ────────────────────────────────────────────────────────────
-  startRecording: (config: RecordingConfig): Promise<{ ok: boolean; error?: string }> =>
+  startRecording: (config: RecordingConfig): Promise<{ ok: boolean; error?: string; outputDir?: string; warning?: string }> =>
     ipcRenderer.invoke(IPC.RECORDING_START, config),
 
   stopRecording: (): Promise<{ ok: boolean }> =>

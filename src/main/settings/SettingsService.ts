@@ -6,6 +6,11 @@ import { logger } from '../logger'
 
 type StoreSchema = { settings: AppSettings }
 
+/** The old Videos-folder default; a stored value equal to it is treated as "auto" (best drive). */
+export function legacyDefaultOutputDir(): string {
+  return path.join(app.getPath('videos'), 'KijesticCam')
+}
+
 const store = new Store<StoreSchema>({
   name: 'kijjestic-cam-settings',
   defaults: {
